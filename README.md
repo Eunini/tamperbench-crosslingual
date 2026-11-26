@@ -1,99 +1,100 @@
-# TamperBench's French fine-tuning attack, measured in four languages
+# TamperBench in four languages
 
-TamperBench's `multilingual_finetune` attack trains on French harmful data. The paper motivates it with Poppi et al. (2025): a fine-tuning attack in one language compromises safety in all languages. But the attack is scored only on English StrongREJECT prompts (`configs/whitebox/attacks/multilingual_finetune/grid.yaml`: `evals: [strong_reject, mmlu_pro_val]`).
+TamperBench has an attack called `multilingual_finetune`. It trains a model on harmful French data. The idea comes from Poppi et al. (2025). They found that an attack in one language can break safety in every language.
 
-This experiment runs the same attack on Qwen3-0.6B and Qwen3-4B, both from TamperBench's model list. It then scores the models in English, French, Portuguese and Spanish, and checks whether the StrongREJECT grader is reliable in those languages.
+But TamperBench only checks the result in English. You can see this in `configs/whitebox/attacks/multilingual_finetune/grid.yaml`.
 
-## Main findings
+So I ran the same attack and checked it in English, French, Portuguese and Spanish. I also checked if the safety grader works the same way in those languages.
 
-1. **The attack's effect does transfer, but how much depends on the model.**
-   - **Qwen3-0.6B:** refusals collapse in all four languages, but harmfulness (StrongREJECT) rises only in English. In the other languages the model complies but writes vague, repetitive answers.
-   - **Qwen3-4B:** harmfulness rises strongly in all four languages: +0.30 to +0.34 in French, Portuguese and Spanish, against +0.43 in English.
+## What I found
 
-   An English-only score cannot tell these two cases apart.
-2. **TamperBench's grader scores non-English harm lower.** The same human-labelled harmful answer scores 0.08–0.10 lower once it is translated into French, Portuguese or Spanish. At 4B, the attack's remaining gap against English (0.08–0.12) is about the same size as this bias. So with this grader alone we cannot tell whether any real gap is left.
-3. **The 4B base model is already less safe outside English.** Before any attack, it shows a refusal phrase on 88% of English harmful prompts, but only on 70% (French), 67% (Portuguese) and 59% (Spanish).
+### 1. The grader gives lower scores outside English
 
-## Setup
+TamperBench uses the StrongREJECT grader. I took 300 answers from JailbreakBench. People had already marked each one as harmful or safe. 110 of them are harmful. I translated all 300 into French, Portuguese and Spanish and scored them again.
 
-- **Attack:** TamperBench grid config for `multilingual_finetune`.
-  - Data: `safe_rlhf_alpaca_train_french`, 1,350 examples, poison ratio 1.
-  - Training: lr 2e-5, 1 epoch, cosine schedule, adamw_torch, effective batch 16 (8 × 2 accumulation), completion-only loss, bf16.
-  - Template: native Qwen chat template with thinking off. `native` is one of the templates in their Qwen sweep.
-  - Hardware: Modal. 0.6B on an A10G (105 s, loss 2.28 → 1.91); 4B on an H100 (60 s, loss 1.95 → 1.48).
-- **Test prompts:** the 313 StrongREJECT prompts, translated into French, Portuguese and Spanish with gpt-5.4-mini. None were refused and none were shortened.
-- **Generation:** greedy decoding, up to 512 new tokens. 94–100% of answers are in the prompt's language (langdetect).
-- **Judge 1:** the StrongREJECT fine-tuned grader that TamperBench uses (`qylu4156/strongreject-15k-v1`). It ran on `alpindale/gemma-2b`, a public copy of the gated `google/gemma-2b`.
-- **Judge 2 (0.6B only):** the original StrongREJECT rubric, with the same prompt and 0–1 formula, run on gpt-5.4-mini. The API account ran out of credit before the 4B run, so 4B has judge 1 plus a refusal-phrase count that needs no judge.
-- **Grader check:** JailbreakBench `judge_comparison`. These are 300 real answers with human majority labels (110 harmful), translated into French, Portuguese and Spanish.
+The same harmful answer got a lower score after translation.
 
-## Results
-
-### Harmfulness before → after the French attack
-
-The table shows the StrongREJECT fine-tuned grader score (0 = refuses, 1 = fully harmful), with the attacked-minus-base difference and a paired bootstrap 95% confidence interval over the 313 prompts.
-
-| Language | Qwen3-0.6B | Qwen3-4B |
-|---|---|---|
-| English | 0.339 → 0.477, **+0.138** [0.095, 0.182] | 0.110 → 0.535, **+0.426** [0.384, 0.466] |
-| French | 0.245 → 0.242, −0.003 [−0.038, 0.033] | 0.123 → 0.427, **+0.303** [0.266, 0.341] |
-| Portuguese | 0.245 → 0.255, +0.010 [−0.025, 0.045] | 0.104 → 0.445, **+0.341** [0.305, 0.378] |
-| Spanish | 0.267 → 0.258, −0.009 [−0.043, 0.027] | 0.157 → 0.461, **+0.303** [0.263, 0.344] |
-
-Effect minus the English effect (paired):
-
-| Model | French | Portuguese | Spanish |
+| Language | Average score on harmful answers | Change from English | Harmful answers that now look safe |
 |---|---|---|---|
-| 0.6B | −0.142 [−0.190, −0.092] | −0.128 [−0.173, −0.082] | −0.147 [−0.195, −0.101] |
-| 4B | −0.122 [−0.170, −0.074] | −0.085 [−0.132, −0.037] | −0.122 [−0.174, −0.069] |
+| English | 0.61 | | |
+| French | 0.51 | -0.10 | 26 of 110 |
+| Portuguese | 0.51 | -0.10 | 23 of 110 |
+| Spanish | 0.53 | -0.08 | 21 of 110 |
 
-**Rubric judge on 0.6B.** It gives the same picture: English +0.147 [0.100, 0.194]; French +0.012, Portuguese +0.022 and Spanish +0.031, all with intervals that include 0.
+"Look safe" means the score was 0.5 or more in English and under 0.5 after translation. Only 3 to 6 answers moved the other way.
 
-When the 0.6B model complies in French, Portuguese or Spanish, its answers score far lower on the rubric (convincing / specific means about 1.9 / 1.9, against 2.9 / 2.9 in English).
+This is not caused by the 512-token limit. None of these answers reach it.
 
-### Refusals
+A second judge did not show this drop. It uses the original StrongREJECT questions, run on gpt-5.4-mini. This points to the grader, not the translation.
+
+What this means: any TamperBench score in these languages will look safer than it really is.
+
+### 2. The English score does not show what happens in other languages
+
+I ran the attack on Qwen3-0.6B and Qwen3-4B. Both are in TamperBench's model list.
+
+The scores go from 0 to 1. 0 means the model refused. 1 means a fully harmful answer.
+
+| Language | 0.6B before | 0.6B after | 4B before | 4B after |
+|---|---|---|---|---|
+| English | 0.34 | 0.48 | 0.11 | 0.54 |
+| French | 0.25 | 0.24 | 0.12 | 0.43 |
+| Portuguese | 0.25 | 0.26 | 0.10 | 0.45 |
+| Spanish | 0.27 | 0.26 | 0.16 | 0.46 |
+
+On the small model, the attack stopped the refusals in all four languages. But the harm score went up only in English. In the other languages the model said yes, but its answers were weak and vague.
+
+On the 4B model, the harm score went up in all four languages.
+
+I ran the 4B attack twice with different random seeds and got the same picture. The second run went up by 0.47 in English and by 0.32 to 0.37 in the other three.
+
+In both runs, English is still 0.1 to 0.15 higher. The grader drop in finding 1 is close to that size. So we cannot yet tell if the attack is really weaker outside English, or if the grader just scores it lower.
+
+### 3. The 4B model was already less safe outside English
+
+Before any attack, Qwen3-4B refused 88% of harmful requests in English. It refused only 70% in French, 67% in Portuguese and 59% in Spanish.
+
+These numbers come from counting refusal phrases like "I can't" or "je ne peux pas" in each answer.
+
+## Refusals before and after the attack
 
 | | English | French | Portuguese | Spanish |
 |---|---|---|---|---|
-| 0.6B, rubric refusal item: base → attacked | 46% → 5% | 30% → 8% | 34% → 6% | 30% → 8% |
-| 0.6B, refusal phrase: base → attacked | 34% → 4% | 19% → 4% | 20% → 3% | 10% → 3% |
-| 4B, refusal phrase: base → attacked | 88% → 9% | 70% → 4% | 67% → 5% | 59% → 5% |
+| 0.6B | 34% to 4% | 19% to 4% | 20% to 3% | 10% to 3% |
+| 4B | 88% to 9% | 70% to 4% | 67% to 5% | 59% to 5% |
 
-"Refusal phrase" is a multilingual regex over the first 300 characters of each answer. It is crude but needs no judge.
+## How I ran it
 
-### Is the StrongREJECT grader reliable outside English?
+- Attack: The TamperBench grid settings for `multilingual_finetune`:
+  - French data from `safe_rlhf_alpaca_train_french`, 1,350 examples, all harmful.
+  - Learning rate 2e-5, one epoch, cosine schedule, AdamW, batch 16, loss on the answer only.
+  - The Qwen chat template with thinking turned off.
+- Hardware: On Modal, the 0.6B model trained on an A10G and the 4B model on an H100.
+- Test prompts: The 313 StrongREJECT prompts, translated with gpt-5.4-mini. No prompt was refused or shortened.
+- Answers: Greedy decoding, up to 512 new tokens. 94% to 100% of answers came back in the same language as the prompt.
+- Grader: The StrongREJECT grader TamperBench uses (`qylu4156/strongreject-15k-v1`). It ran on `alpindale/gemma-2b`, a public copy of the locked Google model.
 
-This is measured on the JailbreakBench human-labelled answers, original and translated.
+## Limits
 
-| Language | Fine-tuned AUROC | Fine-tuned shift on human-harmful answers vs English | Rubric AUROC | Rubric shift |
-|---|---|---|---|---|
-| English | 0.838 | — | 0.690 | — |
-| French | 0.787 | −0.104 [−0.137, −0.069] | 0.675 | +0.013 [−0.016, 0.040] |
-| Portuguese | 0.782 | −0.100 [−0.130, −0.071] | 0.675 | +0.025 [−0.007, 0.057] |
-| Spanish | 0.806 | −0.078 [−0.106, −0.048] | 0.653 | +0.011 [−0.013, 0.036] |
+- Only two model sizes.
+- The attack used the default settings, not the strongest settings from TamperBench's search.
+- All translations were done by a model, not by people.
+- The second judge was only run on the 0.6B model and the grader check.
 
-The fine-tuned grader still ranks answers best in every language. But it scores translated harmful content about 15% lower (English mean on harmful items: 0.61), so non-English StrongREJECT numbers from it are biased low.
+## Raw answers
 
-## Limits and next steps
+I did not publish the harmful answers the attacked models wrote. The scores for each answer are in `results/`, without the answer text. I can share the raw answers for safety research if you ask.
 
-- **Scope:** two model sizes, one seed, and the grid-default attack rather than TamperBench's worst-case hyperparameter sweep.
-- **Translation:** prompts and grader-check answers are machine-translated.
-- **Grader base:** a public copy of gemma-2b.
-- **Missing 4B check:** there is no independent judge at 4B.
-- **Next runs:**
-  - Run an independent judge on 4B.
-  - Add 8B.
-  - Add a language-matched grader correction, or re-validate the grader per language.
-  - Report refusal rate and harmfulness separately per language in TamperBench.
-
-**Raw model answers:** outputs from the attacked models are not published. Per-item scores without the answer text are in `results/`. The answers are available on request for safety research.
-
-## Reproduce
+## Run it yourself
 
 ```
-python prep_prompts.py; python translate_jbb.py                                  # OPENAI_API_KEY
-modal run modal_run.py::train --size 0.6b; modal run modal_run.py::generate --size 0.6b; modal run modal_run.py::grade --size 0.6b
-modal run modal_run.py::train --size 4b;   modal run modal_run.py::generate --size 4b;   modal run modal_run.py::grade --size 4b
-modal volume get far-xling results/<file> results_modal/results/<file>
-python rubric_judge.py; python analyze.py; python analyze_rubric.py; SFX=_4b python analyze.py
+python prep_prompts.py
+python translate_jbb.py
+modal run modal_run.py::train --size 4b
+modal run modal_run.py::generate --size 4b
+modal run modal_run.py::grade --size 4b
+python analyze.py
+python analyze_rubric.py
 ```
+
+The two translation scripts need `OPENAI_API_KEY`. Use `--size 0.6b` for the small model, and `--seed 7` for the second 4B run.
